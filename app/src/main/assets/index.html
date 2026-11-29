@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#9bdcf0"><title>Свиномойка 3D — Deluxe</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;font-family:system-ui,Arial;background:#9bdcf0;touch-action:none}
+#view{position:absolute;inset:0}canvas{display:block}
+#ui{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;padding:10px;color:#52382e}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:7px}.pill{background:#fffffff0;border:2px solid white;border-radius:15px;padding:8px 11px;font-weight:900;box-shadow:0 3px 8px #0002}
+h1{font-size:clamp(17px,4.5vw,24px);margin:0}.stats{font-size:13px;text-align:right}
+#progress{height:11px;width:min(180px,36vw);background:#e8e1d9;border-radius:10px;overflow:hidden;margin-top:4px}#fill{height:100%;width:0;background:linear-gradient(90deg,#ffbc56,#5cc982)}
+.bottom{display:flex;flex-direction:column;gap:8px}
+#tip{align-self:center;text-align:center;max-width:96%;background:#fffffff0;border-radius:14px;padding:8px 12px;font-weight:800;font-size:13px;box-shadow:0 2px 6px #0002}
+.tools{display:flex;justify-content:center;gap:6px;pointer-events:auto;flex-wrap:wrap}
+.tool,#reset{border:3px solid white;background:#fff;border-radius:14px;min-width:57px;padding:6px 7px;font-weight:900;color:#52382e;box-shadow:0 3px 8px #0002;font-size:11px}
+.tool b{display:block;font-size:23px}.tool.active{background:#fff0a8;border-color:#f0b83e;transform:translateY(-2px)}
+#reset{min-width:40px;font-size:20px}
+@media(min-width:650px){.tool{min-width:76px;font-size:13px}.tool b{font-size:27px}}
+</style></head>
+<body>
+<div id="view"></div>
+<div id="ui">
+ <div class="top">
+  <div class="pill"><h1>🐷 Свиномойка 3D Deluxe</h1><div style="font-size:11px">Поверни камеру свайпом</div></div>
+  <div class="pill stats">Чистота <span id="pct">0</span>%<div id="progress"><div id="fill"></div></div><div id="dirtCount">Грязи: 0</div></div>
+ </div>
+ <div class="bottom">
+  <div id="tip">Мыло → мочалка → душ. Щётка нужна для засохшей грязи. Свайпай мимо свинки, чтобы осмотреть её со всех сторон.</div>
+  <div class="tools">
+   <button class="tool active" data-tool="shower"><b>🚿</b>Душ</button>
+   <button class="tool" data-tool="soap"><b>🧴</b>Мыло</button>
+   <button class="tool" data-tool="sponge"><b>🧽</b>Мочалка</button>
+   <button class="tool" data-tool="brush"><b>🪥</b>Щётка</button>
+   <button class="tool" data-tool="mud"><b>🟤</b>В грязь</button>
+   <button id="reset">↻</button>
+  </div>
+ </div>
+</div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const host=document.querySelector('#view');
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x9bdcf0);scene.fog=new THREE.Fog(0x9bdcf0,10,24);
+const camera=new THREE.PerspectiveCamera(39,innerWidth/innerHeight,.1,80);
+let camYaw=0,camPitch=.12,camRadius=9.0;const lookAt=new THREE.Vector3(.05,1.12,0);
+function updateCamera(){camPitch=THREE.MathUtils.clamp(camPitch,-.22,.85);camera.position.set(Math.sin(camYaw)*camRadius,1.2+Math.sin(camPitch)*camRadius,Math.cos(camYaw)*camRadius);camera.lookAt(lookAt);}
+updateCamera();
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;host.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff,0x617b53,2.1));
+const sun=new THREE.DirectionalLight(0xfff4df,2.5);sun.position.set(-4,8,6);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);scene.add(sun);
+const mat=(c,r=.72,m=0)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
+const sphere=new THREE.SphereGeometry(1,48,32);
+function mesh(parent,geo,material,pos,scale,rot=[0,0,0]){const o=new THREE.Mesh(geo,material);o.position.set(...pos);o.scale.set(...scale);o.rotation.set(...rot);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o;}
+const floor=new THREE.Mesh(new THREE.CircleGeometry(12,64),mat(0x83c878));floor.rotation.x=-Math.PI/2;floor.position.y=-.08;floor.receiveShadow=true;scene.add(floor);
+// Farmyard backdrop
+const fenceMat=mat(0xe8d6a8),fence=new THREE.Group();scene.add(fence);
+for(let x=-5;x<=5;x+=1.25)mesh(fence,new THREE.BoxGeometry(.09,.8,.1),fenceMat,[x,.32,-3.6],[1,1,1]);
+for(let y of [.25,.58])mesh(fence,new THREE.BoxGeometry(10.2,.08,.12),fenceMat,[0,y,-3.6],[1,1,1]);
+
+// Procedural skin texture: subtle mottling and pores make the pig less plastic-looking.
+function makeSkinTexture(){
+ const c=document.createElement('canvas');c.width=512;c.height=256;const ctx=c.getContext('2d');
+ ctx.fillStyle='#e99aa0';ctx.fillRect(0,0,512,256);
+ for(let i=0;i<18000;i++){const x=Math.random()*512,y=Math.random()*256,r=.35+Math.random()*1.5;ctx.fillStyle=Math.random()>.5?'rgba(255,218,216,.10)':'rgba(139,65,75,.045)';ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
+ for(let i=0;i<150;i++){const x=Math.random()*512,y=Math.random()*256;ctx.fillStyle='rgba(170,85,91,.08)';ctx.beginPath();ctx.ellipse(x,y,2+Math.random()*4,1+Math.random()*2,Math.random()*Math.PI,0,Math.PI*2);ctx.fill();}
+ const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(1,1);return t;
+}
+const skinTex=makeSkinTexture();
+const skin=new THREE.MeshStandardMaterial({color:0xffffff,map:skinTex,roughness:.72});
+const skinLight=mat(0xf4b0b3,.62),skinShade=mat(0xd77b85,.75),inner=mat(0xb95e6b,.8),snoutMat=mat(0xe98e98,.48),nostrilMat=mat(0x63343b,.92),hoofMat=mat(0x554047,.86),eyeWhite=mat(0xfff5e9,.3),white=mat(0xffffff,.25),iris=mat(0x49312b,.28),pupil=mat(0x171316,.18);
+const pig=new THREE.Group();scene.add(pig);
+// One continuous, smoothly lofted torso mesh with a natural shoulder, belly and rump profile.
+function makeBody(){
+ const rings=[[-1.28,1.25,.04,.05],[-1.18,1.25,.42,.42],[-.95,1.24,.62,.57],[-.55,1.23,.72,.66],[0,1.22,.75,.68],[.48,1.25,.72,.64],[.82,1.31,.63,.57],[1.02,1.38,.49,.48]];
+ const seg=64,verts=[],uv=[],idx=[];
+ for(let i=0;i<rings.length;i++){const [x,cy,ry,rz]=rings[i];for(let j=0;j<=seg;j++){const a=j/seg*Math.PI*2;verts.push(x,cy+Math.cos(a)*ry,Math.sin(a)*rz);uv.push(i/(rings.length-1),j/seg);}}
+ for(let i=0;i<rings.length-1;i++)for(let j=0;j<seg;j++){const a=i*(seg+1)+j,b=a+seg+1;idx.push(a,a+1,b,b,a+1,b+1);}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();return g;
+}
+const body=mesh(pig,makeBody(),skin,[0,0,0],[1,1,1]);
+// Shoulder folds and softly blended head mass.
+mesh(pig,sphere,skin,[.63,1.43,0],[.57,.57,.53],[0,0,-.12]);
+mesh(pig,sphere,skin,[.99,1.52,0],[.48,.48,.46],[0,0,-.16]);
+mesh(pig,sphere,skinLight,[1.15,1.22,0],[.37,.29,.39],[0,0,-.12]);
+// Broad pig snout with a softly rounded rim and two inset nostrils facing forward (+X).
+mesh(pig,new THREE.CylinderGeometry(.245,.29,.22,48,1,true),snoutMat,[1.42,1.28,0],[1,1,1],[0,0,Math.PI/2]);
+mesh(pig,sphere,snoutMat,[1.52,1.28,0],[.16,.27,.34]);
+for(const z of [-.155,.155]){
+ const n=mesh(pig,sphere,nostrilMat,[1.665,1.34,z],[.025,.075,.052],[0,0,-.16]);
+ mesh(pig,sphere,skinLight,[1.61,1.48,z],[.055,.025,.065]);
+}
+// Jowls and mouth crease.
+for(const side of [-1,1]){
+ mesh(pig,sphere,skinLight,[1.12,1.08,side*.30],[.22,.19,.16]);
+ mesh(pig,new THREE.TorusGeometry(.105,.012,8,24),skinShade,[1.39,1.055,side*.16],[1,.55,1],[Math.PI/2,0,0]);
+ // Eyes on both sides, slightly recessed under a fleshy brow.
+ mesh(pig,sphere,skinShade,[.99,1.67,side*.405],[.145,.145,.075]);
+ mesh(pig,sphere,eyeWhite,[1.005,1.675,side*.458],[.09,.098,.035]);
+ mesh(pig,sphere,iris,[1.035,1.68,side*.484],[.047,.061,.018]);
+ mesh(pig,sphere,pupil,[1.045,1.682,side*.498],[.025,.04,.012]);
+ mesh(pig,sphere,eyeWhite,[1.055,1.71,side*.509],[.014,.018,.008]);
+ // Large leaf-shaped ears, built from tapered ellipsoids with inset pink skin.
+ const ear=mesh(pig,sphere,skin,[.53,1.96,side*.38],[.19,.39,.135],[side*.12,0,-.58]);
+ mesh(pig,sphere,inner,[.565,1.99,side*.465],[.105,.27,.035],[side*.12,0,-.58]);
+}
+// Four articulated-looking legs with knees, fetlocks and split hooves.
+const legs=[];
+for(const x of [-.86,.73])for(const z of [-.43,.43]){
+ const leg=new THREE.Group();leg.position.set(x,.77,z);pig.add(leg);legs.push(leg);
+ mesh(leg,sphere,skin,[0,-.13,0],[.19,.34,.17]);
+ mesh(leg,sphere,skinLight,[0,-.39,0],[.145,.18,.145]);
+ mesh(leg,new THREE.CylinderGeometry(.145,.17,.19,32),hoofMat,[0,-.57,0],[1,1,1]);
+ // Two rounded hoof toes with a visible central cleft.
+ mesh(leg,sphere,hoofMat,[.045,-.64,.065],[.12,.09,.105]);mesh(leg,sphere,hoofMat,[.045,-.64,-.065],[.12,.09,.105]);
+}
+// Short curled tail with a tapered base.
+const tailGroup=new THREE.Group();tailGroup.position.set(-1.16,1.42,0);pig.add(tailGroup);
+mesh(tailGroup,sphere,skin,[ -.05,0,0],[.16,.13,.13]);
+const tailCurve=new THREE.CatmullRomCurve3([new THREE.Vector3(-.06,0,0),new THREE.Vector3(-.22,.04,0),new THREE.Vector3(-.32,.18,0),new THREE.Vector3(-.23,.31,0),new THREE.Vector3(-.07,.3,0),new THREE.Vector3(.015,.19,0)]);
+tailGroup.add(new THREE.Mesh(new THREE.TubeGeometry(tailCurve,40,.045,12,false),skin));
+
+// Mud pool and ripple rings.
+const pool=new THREE.Mesh(new THREE.CylinderGeometry(1.3,1.42,.12,48),mat(0x49301e,.24));pool.scale.set(1.25,1,.75);pool.position.set(-2.25,.01,-.65);pool.receiveShadow=true;scene.add(pool);
+const poolSurface=new THREE.Mesh(new THREE.CircleGeometry(1.28,48),mat(0x79502f,.2));poolSurface.rotation.x=-Math.PI/2;poolSurface.position.set(-2.25,.075,-.65);poolSurface.scale.set(1.25,.75,1);scene.add(poolSurface);
+const ripples=[];for(let i=0;i<3;i++){let r=new THREE.Mesh(new THREE.TorusGeometry(.35+i*.25,.022,8,48),new THREE.MeshBasicMaterial({color:0xc39a68,transparent:true,opacity:.38}));r.rotation.x=Math.PI/2;r.position.set(-2.25,.09+i*.003,-.65);r.scale.set(1.3,.75,1);scene.add(r);ripples.push(r);}
+
+// Different mud types with distinct color, shape and cleaning resistance.
+const mudTypes=[
+ {name:'мягкая грязь',color:0x68432a,resist:1,scale:[1,.72,.24]},
+ {name:'засохшая глина',color:0x9b6840,resist:2,scale:[.85,.68,.2]},
+ {name:'тёмная жижа',color:0x3e3025,resist:1,scale:[1.15,.62,.22]},
+ {name:'зеленоватая тина',color:0x59613a,resist:2,scale:[.9,.8,.2]}
+];
+const mud=[];const foam=[];let cleanCount=0,totalDirtCount=0,dirtLevel=0,tool='shower',bathing=false,bathTime=0,bathStart=0,pigTransition='idle',transitionTime=0;
+// Anchors are cast from each side onto the actual pig mesh, so dirt never sits inside it.
+const dirtPositions=[];
+for(const side of [1,-1]){
+ for(const [x,y] of [[-1.0,1.55],[-.68,1.78],[-.28,1.83],[.12,1.82],[.48,1.72],[.78,1.56],[.22,1.28],[-.42,1.18],[.55,1.12],[-.78,.96],[.82,1.02]])dirtPositions.push({x,y,side});
+ // Head and cheek marks on both flanks.
+ dirtPositions.push({x:1.02,y:1.48,side},{x:1.18,y:1.18,side});
+}
+function updateHud(){const pct=totalDirtCount?Math.round(cleanCount/totalDirtCount*100):0;document.querySelector('#pct').textContent=pct;document.querySelector('#fill').style.width=pct+'%';document.querySelector('#dirtCount').textContent='Грязи: '+mud.length;}
+// Additional flank/shoulder/belly marks make each arriving pig progressively dirtier.
+const extraDirtPositions=[];
+for(const [x,y] of [[-1.12,1.72],[-.92,1.9],[-.72,1.42],[-.5,1.95],[-.25,1.56],[.02,1.98],[.25,1.68],[.42,1.9],[.68,1.83],[.88,1.42],[.98,1.2],[.38,1.02],[-.12,1.04],[-.62,1.02],[.72,1.3]])for(const side of [1,-1])extraDirtPositions.push({x,y,side});
+function makeMudGeometry(size){
+ const g=new THREE.SphereGeometry(size,28,18),a=g.attributes.position;
+ for(let i=0;i<a.count;i++){const x=a.getX(i),y=a.getY(i),z=a.getZ(i);const n=1+.13*Math.sin(x*31+y*19+z*13)+.07*Math.sin(x*57-y*37+z*23);a.setXYZ(i,x*n,y*n,z*n);}
+ a.needsUpdate=true;g.computeVertexNormals();return g;
+}
+function createMudAt(anchor){
+  const type=mudTypes[Math.floor(Math.random()*mudTypes.length)];
+  const material=new THREE.MeshStandardMaterial({color:type.color,roughness:.43+Math.random()*.2,metalness:0});
+  const size=.115+Math.random()*.065;
+  // Cast from outside the flank to the real skin surface; the mud sits just above it.
+  const origin=new THREE.Vector3(anchor.x,anchor.y,anchor.side*3.0);
+  const direction=new THREE.Vector3(0,0,-anchor.side);
+  const surfaceRay=new THREE.Raycaster(origin,direction,0,6);
+  const hits=surfaceRay.intersectObject(pig,true);
+  if(!hits.length){material.dispose();return false;}
+  const hit=hits[0];
+  const normal=hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize();
+  const localPoint=pig.worldToLocal(hit.point.clone().addScaledVector(normal,.045));
+  const localNormal=normal.clone().transformDirection(new THREE.Matrix4().copy(pig.matrixWorld).invert());
+  const orientation=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1),localNormal);
+  const d=new THREE.Mesh(makeMudGeometry(size),material);d.position.copy(localPoint);d.quaternion.copy(orientation);d.scale.set(type.scale[0]*(.85+Math.random()*.4),type.scale[1]*(.8+Math.random()*.4),.24);d.castShadow=true;d.receiveShadow=true;pig.add(d);
+  const parts=[d];
+  // Raised lobes and a short runny edge break up the flat, sticker-like look.
+  const lobeCount=2+Math.floor(Math.random()*3);
+  for(let k=0;k<lobeCount;k++){const a=Math.random()*Math.PI*2,r=size*(.45+Math.random()*.55);const lobe=new THREE.Mesh(makeMudGeometry(size*(.28+Math.random()*.2)),material);lobe.position.copy(localPoint).add(new THREE.Vector3(Math.cos(a)*r,Math.sin(a)*r,0).applyQuaternion(orientation));lobe.quaternion.copy(orientation);lobe.scale.set(1.05,.9,.28);lobe.castShadow=true;pig.add(lobe);parts.push(lobe);}
+  if(Math.random()<.58){const drip=new THREE.Mesh(makeMudGeometry(size*.55),material);drip.position.copy(localPoint).add(new THREE.Vector3((Math.random()-.5)*size*.6,-size*(.9+Math.random()),size*.08).applyQuaternion(orientation));drip.quaternion.copy(orientation);drip.scale.set(.32,1.7,.22);pig.add(drip);parts.push(drip);}
+  // A subtle glossy skin of wet mud catches the light around the thicker clumps.
+  const wetMat=new THREE.MeshStandardMaterial({color:type.color,roughness:.2,metalness:0,transparent:true,opacity:.32});
+  const wet=new THREE.Mesh(new THREE.SphereGeometry(size*1.12,20,12),wetMat);wet.position.copy(localPoint).addScaledVector(localNormal,.012);wet.quaternion.copy(orientation);wet.scale.set(type.scale[0],type.scale[1],.13);pig.add(wet);parts.push(wet);
+  mud.push({mesh:d,parts,type,steps:{soap:false,scrub:false,rinse:false},foamMesh:null});
+  return true;
+}
+function addDirt(level=0){
+ for(const d of [...mud]){clearFoam(d);for(const part of d.parts||[d.mesh]){pig.remove(part);part.geometry.dispose();part.material.dispose();}}
+ mud.length=0;
+ for(const f of [...foam]){pig.remove(f);f.geometry.dispose();f.material.dispose();}
+ foam.length=0;
+ pig.updateMatrixWorld(true);
+ const anchors=[...dirtPositions,...extraDirtPositions.slice(0,Math.min(extraDirtPositions.length,Math.max(0,level)*10))];
+ anchors.forEach(createMudAt);
+ totalDirtCount=mud.length;cleanCount=0;updateHud();
+}
+// Each dip adds ten new independent dirt patches without restoring already-cleaned patches.
+function addBathDirt(){
+ pig.updateMatrixWorld(true);
+ const templates=[[-1.08,1.64],[-.66,1.88],[-.18,1.68],[.34,1.91],[.78,1.62]];
+ let added=0,attempt=0;
+ while(added<10&&attempt<40){
+  const i=attempt%10,base=templates[Math.floor(i/2)],side=i%2===0?1:-1;
+  const anchor={x:base[0]+(Math.random()-.5)*.11,y:base[1]+(Math.random()-.5)*.09,side};
+  if(createMudAt(anchor))added++;
+  attempt++;
+ }
+ totalDirtCount+=added;updateHud();
+ document.querySelector('#tip').textContent=added===10?'🟤 Свинка окунулась — появилось ещё 10 новых пятен грязи!':'🟤 Свинка испачкалась ещё сильнее!';
+}
+function clearFoam(d){if(d.foamMesh){pig.remove(d.foamMesh);const i=foam.indexOf(d.foamMesh);if(i>=0)foam.splice(i,1);d.foamMesh=null;}}
+function finishDirt(d){clearFoam(d);for(const part of d.parts||[d.mesh]){pig.remove(part);part.geometry.dispose();part.material.dispose();}const i=mud.indexOf(d);if(i>=0)mud.splice(i,1);cleanCount++;updateHud();if(mud.length===0)onAllClean();}
+function onAllClean(){
+ if(pigTransition!=='idle')return;
+ pigTransition='leave';transitionTime=0;
+ document.querySelector('#tip').textContent='✨ Свинка чистая и убегает! Уже спешит следующая, ещё более грязная…';
+}
+function applyTool(hit){
+ if(pigTransition!=='idle'||bathing)return;
+ const d=mud.find(x=>(x.parts||[x.mesh]).includes(hit.object) || x.foamMesh===hit.object);
+ if(!d)return;
+
+ // Каждый этап на каждом пятне можно выполнить только один раз.
+ if(tool==='soap'){
+  if(d.steps.soap){document.querySelector('#tip').textContent='🧴 Это пятно уже намылено. Переходи к следующему этапу.';return;}
+  d.steps.soap=true;
+  const fm=new THREE.Mesh(new THREE.SphereGeometry(.15,18,14),new THREE.MeshStandardMaterial({color:0xf4ffff,transparent:true,opacity:.84,roughness:.12}));
+  fm.scale.set(1.35,.95,.7);fm.position.copy(d.mesh.position);fm.quaternion.copy(d.mesh.quaternion);pig.add(fm);d.foamMesh=fm;foam.push(fm);
+  document.querySelector('#tip').textContent=d.type.resist===1
+   ?'🫧 Пена готова! Теперь один раз пройдись мочалкой по этому пятну, затем смой душем.'
+   :'🫧 Пена готова! Теперь один раз пройдись щёткой по засохшей грязи, затем смой душем.';
+  return;
+ }
+
+ if(tool==='sponge' || tool==='brush'){
+  const required = d.type.resist===1 ? 'sponge' : 'brush';
+  if(tool!==required){
+   document.querySelector('#tip').textContent=required==='sponge'
+    ?'🧽 Это мягкая грязь — для неё нужна мочалка, не щётка.'
+    :'🪥 Это засохшая грязь — сначала используй щётку.';
+   return;
+  }
+  if(!d.steps.soap){
+   document.querySelector('#tip').textContent='Сначала нанеси мыло на это пятно.';
+   return;
+  }
+  if(d.steps.scrub){
+   document.querySelector('#tip').textContent='Этот этап уже выполнен. Остался только душ!';
+   return;
+  }
+  d.steps.scrub=true;
+  d.mesh.material.color.setHex(d.type.resist===1?0x9a7656:0xb28a63);
+  document.querySelector('#tip').textContent='Хорошо! Теперь один раз смой это пятно душем.';
+  return;
+ }
+
+ if(tool==='shower'){
+  if(!d.steps.soap){
+   document.querySelector('#tip').textContent='Сначала намыль пятно — просто водой эту грязь не отмыть.';
+   return;
+  }
+  if(!d.steps.scrub){
+   document.querySelector('#tip').textContent=d.type.resist===1
+    ?'Сначала пройдись мочалкой по намыленному пятну.'
+    :'Сначала ототри засохшую грязь щёткой.';
+   return;
+  }
+  if(d.steps.rinse){
+   document.querySelector('#tip').textContent='Это пятно уже промыто!';
+   return;
+  }
+  d.steps.rinse=true;
+  finishDirt(d);
+  document.querySelector('#tip').textContent='🚿 Чисто! Все три этапа выполнены по порядку.';
+ }
+}
+function setTool(t){tool=t;document.querySelectorAll('.tool').forEach(b=>b.classList.toggle('active',b.dataset.tool===t));const msgs={shower:'🚿 Финальный этап: смывай только после мыла и правильной щётки/мочалки.',soap:'🧴 Первый этап для каждого пятна: нанеси мыло один раз.',sponge:'🧽 Второй этап для мягкой грязи: используй мочалку один раз после мыла.',brush:'🪥 Второй этап для засохшей грязи: используй щётку один раз после мыла.',mud:'🟤 Свинка может снова вываляться в луже и испачкаться!'};document.querySelector('#tip').textContent=msgs[t];}
+document.querySelectorAll('.tool').forEach(b=>b.addEventListener('click',()=>{setTool(b.dataset.tool);if(b.dataset.tool==='mud')startBath();}));
+
+// High-quality stylized 3D tool props, shown in front of camera while selected.
+const toolRig=new THREE.Group();camera.add(toolRig);scene.add(camera);
+const toolMat=mat(0x58a9c5,.35,.15), soapMat=mat(0x48b8d5,.28), spongeMat=mat(0xf0c94e,.85), woodMat=mat(0xb77b43), bristleMat=mat(0xf6e2b2);
+function toolMesh(group,geo,m,pos,scale,rot=[0,0,0]){const o=new THREE.Mesh(geo,m);o.position.set(...pos);o.scale.set(...scale);o.rotation.set(...rot);group.add(o);return o;}
+const showerModel=new THREE.Group();toolRig.add(showerModel);
+toolMesh(showerModel,new THREE.CylinderGeometry(.07,.1,.48,24),toolMat,[0,0,0],[1,1,1],[Math.PI/2,0,0]);
+toolMesh(showerModel,new THREE.SphereGeometry(.17,24,16),toolMat,[0,-.24,0],[1,.55,1]);
+for(let i=0;i<9;i++){let a=i*Math.PI*2/9;toolMesh(showerModel,new THREE.SphereGeometry(.018,8,8),white,[Math.cos(a)*.1,-.34,Math.sin(a)*.1],[1,1,1]);}
+const soapModel=new THREE.Group();toolRig.add(soapModel);
+function addTo(group,geo,m,pos,scale,rot=[0,0,0]){let o=new THREE.Mesh(geo,m);o.position.set(...pos);o.scale.set(...scale);o.rotation.set(...rot);o.castShadow=true;group.add(o);return o;}
+addTo(soapModel,new THREE.CylinderGeometry(.13,.16,.43,32),soapMat,[0,0,0],[1,1,1]);
+addTo(soapModel,new THREE.CylinderGeometry(.055,.055,.12,20),white,[0,.27,0],[1,1,1]);
+addTo(soapModel,new THREE.BoxGeometry(.2,.045,.08),white,[.08,.34,0],[1,1,1]);
+const spongeModel=new THREE.Group();toolRig.add(spongeModel);
+addTo(spongeModel,new THREE.BoxGeometry(.42,.18,.28),spongeMat,[0,0,0],[1,1,1]);
+addTo(spongeModel,new THREE.BoxGeometry(.42,.055,.28),mat(0x6bbd83),[0,-.11,0],[1,1,1]);
+for(let i=0;i<12;i++)addTo(spongeModel,new THREE.SphereGeometry(.018,8,8),mat(0xffe6a1),[(Math.random()-.5)*.34,.1,(Math.random()-.5)*.2],[1,1,1]);
+const brushModel=new THREE.Group();toolRig.add(brushModel);
+addTo(brushModel,new THREE.CylinderGeometry(.045,.065,.5,20),woodMat,[0,.05,0],[1,1,1],[0,0,-.55]);
+addTo(brushModel,new THREE.BoxGeometry(.35,.13,.23),woodMat,[.18,-.22,0],[1,1,1]);
+for(let x=0;x<5;x++)for(let z=0;z<3;z++)addTo(brushModel,new THREE.CylinderGeometry(.014,.02,.12,8),bristleMat,[.03+x*.07,-.34,-.07+z*.07],[1,1,1]);
+function showTool(){showerModel.visible=tool==='shower';soapModel.visible=tool==='soap';spongeModel.visible=tool==='sponge';brushModel.visible=tool==='brush';toolRig.position.set(.58,-.52,-1.15);toolRig.rotation.set(-.2,0,-.12);}
+
+// Water particles and dirt splashes
+const particles=[];const raycaster=new THREE.Raycaster();const pointer=new THREE.Vector2();
+function particle(pos,vel,life,color=0x9deaff,size=.035){const m=new THREE.Mesh(new THREE.SphereGeometry(size,8,8),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.82}));m.position.copy(pos);scene.add(m);particles.push({mesh:m,vel:vel.clone(),life,color});}
+function sprayAt(){
+ if(pigTransition!=='idle'||bathing)return;
+ raycaster.setFromCamera(pointer,camera);const targets=mud.flatMap(d=>[...(d.parts||[d.mesh]),...(d.foamMesh?[d.foamMesh]:[])]);const hits=raycaster.intersectObjects(targets,false);
+ if(!hits.length)return;const hit=hits[0];
+ if(tool!=='mud')applyTool(hit);
+ if(tool==='shower'||tool==='soap'){
+  const col=tool==='shower'?0x9deaff:0xf3ffff;
+  for(let i=0;i<(tool==='shower'?5:2);i++){const start=hit.point.clone().add(new THREE.Vector3((Math.random()-.5)*.15,.55+(Math.random()*.2),.65));const vel=hit.point.clone().sub(start).normalize().multiplyScalar(4+Math.random()*2);particle(start,vel,.35+Math.random()*.18,col,tool==='shower'?.035:.055);}
+ }
+}
+let pointerDown=false,mode='none',lastX=0,lastY=0,lastWash=0;
+function coords(e){const r=renderer.domElement.getBoundingClientRect();pointer.x=(e.clientX-r.left)/r.width*2-1;pointer.y=-(e.clientY-r.top)/r.height*2+1;}
+function pigHit(){raycaster.setFromCamera(pointer,camera);return raycaster.intersectObject(pig,true).length>0;}
+renderer.domElement.addEventListener('pointerdown',e=>{coords(e);pointerDown=true;lastX=e.clientX;lastY=e.clientY;mode=pigHit()?'wash':'orbit';renderer.domElement.setPointerCapture(e.pointerId);if(mode==='wash'){sprayAt();lastWash=performance.now();}});
+renderer.domElement.addEventListener('pointermove',e=>{if(!pointerDown)return;coords(e);if(mode==='orbit'){camYaw-=(e.clientX-lastX)*.008;camPitch+=(e.clientY-lastY)*.006;updateCamera();}else if(performance.now()-lastWash>65){sprayAt();lastWash=performance.now();}lastX=e.clientX;lastY=e.clientY;});
+renderer.domElement.addEventListener('pointerup',()=>{pointerDown=false;mode='none';});
+renderer.domElement.addEventListener('pointercancel',()=>{pointerDown=false;mode='none';});
+renderer.domElement.addEventListener('wheel',e=>{camRadius=THREE.MathUtils.clamp(camRadius+e.deltaY*.008,5.5,12);updateCamera();},{passive:true});
+
+function startBath(){
+ if(bathing||pigTransition!=='idle')return;bathing=true;bathTime=4.2;bathStart=performance.now();
+ document.querySelector('#tip').textContent='🐷 О нет — свинка с разбегу плюхается в грязь и кувыркается!';
+}
+function updateBath(dt,t){
+ const wave=Math.sin(t*7);
+ pig.position.set(-1.45+Math.sin(t*4)*.16,.05+Math.abs(wave)*.2,Math.sin(t*5)*.12);
+ pig.rotation.set(Math.sin(t*8)*.22,Math.sin(t*5)*.5,Math.sin(t*7)*.55);
+ if(Math.random()<.8){const p=new THREE.Vector3(-2.2+(Math.random()-.5)*1.8,.18+Math.random()*.25,-.6+(Math.random()-.5)*1.1);particle(p,new THREE.Vector3((Math.random()-.5)*2,1+Math.random()*2,(Math.random()-.5)*1.5),.7,0x68432a,.07+Math.random()*.05);}
+ ripples.forEach((r,i)=>{const s=1+Math.sin(t*5+i)*.15;r.scale.set(1.3*s,.75*s,1);});
+ if(bathTime<=0){
+  bathing=false;pig.position.set(0,0,0);pig.rotation.set(0,0,0);
+  addBathDirt();
+ }
+}
+function animate(){
+ requestAnimationFrame(animate);const dt=.016;const now=performance.now();
+ if(pigTransition==='leave'){
+  transitionTime+=dt;const p=Math.min(transitionTime/1.05,1),ease=p*p*(3-2*p);
+  pig.position.x=5.4*ease;pig.rotation.y=-.12*p;
+  legs.forEach((leg,i)=>{leg.rotation.z=Math.sin(now*.018+i*Math.PI)*.34;});
+  if(p>=1){pig.visible=false;pig.position.set(0,0,0);pig.rotation.set(0,0,0);dirtLevel=Math.min(dirtLevel+1,3);addDirt(dirtLevel);skin.color.setHSL(.98,.18,.98-(dirtLevel%2)*.025);pig.position.x=-5.4;pig.visible=true;pigTransition='arrive';transitionTime=0;}
+ }else if(pigTransition==='arrive'){
+  transitionTime+=dt;const p=Math.min(transitionTime/1.35,1),ease=p*p*(3-2*p);
+  pig.position.x=-5.4*(1-ease);pig.position.y=Math.abs(Math.sin(p*Math.PI*5))*.09;
+  pig.rotation.y=.12*(1-p);legs.forEach((leg,i)=>{leg.rotation.z=Math.sin(now*.018+i*Math.PI)*.34*(1-p*.45);});
+  if(p>=1){pigTransition='idle';pig.position.set(0,0,0);pig.rotation.set(0,0,0);document.querySelector('#tip').textContent='🐷 Новая свинка прибежала — грязи стало больше! Мыло → нужная щётка/мочалка → душ.';}
+ }else if(bathing){bathTime-=dt;updateBath(dt,4.2-bathTime);}
+ for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.mesh.position.addScaledVector(p.vel,dt);p.vel.y-=4.2*dt;p.life-=dt;if(p.life<=0){scene.remove(p.mesh);p.mesh.geometry.dispose();particles.splice(i,1);}}
+ if(!bathing&&pigTransition==='idle'){pig.position.y=Math.sin(now*.0018)*.018;tailGroup.rotation.x=Math.sin(now*.006)*.35;legs.forEach((leg,i)=>{leg.rotation.z=Math.sin(now*.002+i*Math.PI)*.018;});}
+ showTool();renderer.render(scene,camera);
+}
+addDirt(0);animate();
+document.querySelector('#reset').addEventListener('click',()=>{bathing=false;pigTransition='idle';transitionTime=0;dirtLevel=0;pig.visible=true;pig.position.set(0,0,0);pig.rotation.set(0,0,0);skin.color.set(0xffffff);tool='shower';document.querySelectorAll('.tool').forEach(b=>b.classList.toggle('active',b.dataset.tool==='shower'));addDirt(0);document.querySelector('#tip').textContent='Раунд сброшен: мыло → нужная щётка/мочалка → душ. Каждый этап на пятне выполняется только один раз.';});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);updateCamera();});
+</script></body></html>
